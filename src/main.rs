@@ -5,7 +5,7 @@ use global_hotkey::{
 use std::process::Command;
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
-    event::{Event, WindowEvent},
+    event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     platform::macos::{ActivationPolicy, EventLoopExtMacOS},
     window::WindowBuilder,
@@ -51,7 +51,16 @@ fn make_icon() -> Icon {
     Icon::from_rgba(px, n, n).unwrap()
 }
 
+fn log(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/google-launcher.log") {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
 fn main() {
+    std::panic::set_hook(Box::new(|i| log(&format!("panic: {i}"))));
+    log("start");
     let mut event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory); // không hiện Dock
     let proxy = event_loop.create_proxy();
@@ -69,16 +78,8 @@ fn main() {
         let _ = p.send_event(Ev::Hotkey(e));
     }));
 
-    let menu = Menu::new();
     let quit = MenuItem::new("Quit", true, None);
-    menu.append(&quit).unwrap();
-    let _tray = TrayIconBuilder::new()
-        .with_icon(make_icon())
-        .with_tooltip("Google Launcher")
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .build()
-        .unwrap();
+    let mut _tray: Option<tray_icon::TrayIcon> = None;
 
     // Phím tắt toàn cục: Option + G
     let hk_manager = GlobalHotKeyManager::new().unwrap();
@@ -115,9 +116,25 @@ fn main() {
         let _ = wv.focus();
     };
 
+    let _keep = hk_manager;
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            // macOS: tray icon phải tạo SAU khi event loop bắt đầu chạy
+            Event::NewEvents(StartCause::Init) => {
+                let menu = Menu::new();
+                let _ = menu.append(&quit);
+                match TrayIconBuilder::new()
+                    .with_icon(make_icon())
+                    .with_tooltip("Google Launcher")
+                    .with_menu(Box::new(menu))
+                    .with_menu_on_left_click(false)
+                    .build()
+                {
+                    Ok(t) => _tray = Some(t),
+                    Err(e) => log(&format!("tray error: {e}")),
+                }
+            }
             Event::UserEvent(Ev::Tray(TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
