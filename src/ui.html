@@ -62,15 +62,15 @@ else if(e.key=='ArrowDown'){e.preventDefault();sel=Math.min(sel+c,list.length-1)
 else if(e.key=='ArrowUp'){e.preventDefault();sel=Math.max(sel-c,0);render()}};
 window.reset=()=>{q.value='';list=APPS;sel=0;render();q.focus()};
 render();
-const ipc=m=>window.ipc.postMessage(m);
+const send=m=>window.ipc.postMessage(m);
 const $=id=>document.getElementById(id);let upMode='check';
-$('as').onchange=()=>ipc('autostart');
+$('as').onchange=()=>send('autostart');
 $('si').onclick=()=>open_('https://accounts.google.com/AccountChooser');
-$('qt').onclick=()=>ipc('quit');
-$('u').onclick=()=>{if(upMode=='avail'){setUpdate('busy','');ipc('doupdate')}else if(upMode!='busy'){setUpdate('busy','Đang kiểm tra…');ipc('checkupdate')}};
+$('qt').onclick=()=>send('quit');
+$('u').onclick=()=>{if(upMode=='avail'){setUpdate('busy','');send('doupdate')}else if(upMode!='busy'){setUpdate('busy','Đang kiểm tra…');send('checkupdate')}};
 window.setState=(on,v)=>{$('as').checked=on;$('v').textContent='v'+v};
 window.setUpdate=(k,t)=>{const u=$('u');upMode=k;u.className=k=='avail'?'new':'';
 u.textContent=k=='avail'?'⬆ Cập nhật lên '+t:k=='latest'?'Đã là bản mới nhất ✓':k=='error'?'Lỗi: '+t+' (bấm thử lại)':k=='busy'?(t||'Đang cập nhật… app sẽ tự mở lại'):'Kiểm tra cập nhật';
 if(k=='error')upMode='check'};
-ipc('init');
+send('init');
 </script></body></html>

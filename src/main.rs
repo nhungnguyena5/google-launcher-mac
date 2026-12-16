@@ -238,7 +238,7 @@ fn main() {
     let state_js = || format!("setState({},'{}')", autostart_enabled(), VERSION);
 
     let _keep = hk_manager;
-    event_loop.run(move |event, _, flow| {
+    event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
             // macOS: tray icon phải tạo SAU khi event loop bắt đầu chạy
@@ -258,11 +258,19 @@ fn main() {
                 if window.is_visible() {
                     window.set_visible(false);
                 } else {
+                    let _ = rect;
                     let sf = window.scale_factor();
-                    let x = rect.position.x / sf + rect.size.width as f64 / sf / 2.0 - W / 2.0;
-                    let y = (rect.position.y + rect.size.height as f64) / sf + 6.0;
+                    let mut x = 8.0;
+                    if let Ok(c) = target.cursor_position() {
+                        x = c.x / sf - W / 2.0;
+                    }
+                    if let Some(m) = window.current_monitor() {
+                        x = x.min(m.size().width as f64 / sf - W - 8.0);
+                    }
+                    let x = x.max(8.0);
+                    let y = 32.0;
                     shown_at = Instant::now();
-                    show(&window, &webview, Some((x.max(8.0), y)));
+                    show(&window, &webview, Some((x, y)));
                 }
             }
             Event::UserEvent(Ev::Hotkey(e)) if e.state == HotKeyState::Pressed => {
