@@ -2,26 +2,40 @@ use global_hotkey::{
     hotkey::{Code, HotKey, Modifiers},
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
 };
-use std::process::Command;
+use std::{path::PathBuf, process::Command, sync::Mutex, time::Instant};
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     platform::macos::{ActivationPolicy, EventLoopExtMacOS},
     window::WindowBuilder,
 };
-use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
-};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use wry::WebViewBuilder;
 
 const W: f64 = 420.0;
-const H: f64 = 520.0;
+const H: f64 = 560.0;
+const REPO: &str = "nhungnguyena5/google-launcher-mac";
+const LABEL: &str = "local.gsuite-launcher";
+const VERSION: &str = match option_env!("APP_VERSION") {
+    Some(v) => v,
+    None => "0.0.0",
+};
+static LATEST_URL: Mutex<Option<String>> = Mutex::new(None);
 
 enum Ev {
     Tray(TrayIconEvent),
     Hotkey(GlobalHotKeyEvent),
     Ipc(String),
+    Js(String),
+    Quit,
+}
+
+fn log(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/google-launcher.log") {
+        let _ = writeln!(f, "{msg}");
+    }
 }
 
 /// Vẽ icon 3x3 chấm màu Google (không cần file ảnh).
@@ -49,16 +63,129 @@ fn make_icon() -> Icon {
     Icon::from_rgba(px, n, n).unwrap()
 }
 
-fn log(msg: &str) {
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/google-launcher.log") {
-        let _ = writeln!(f, "{msg}");
+// ---------- Khởi động cùng máy (LaunchAgent) ----------
+fn agent_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LABEL}.plist"))
+}
+fn autostart_enabled() -> bool {
+    agent_path().exists()
+}
+fn set_autostart(on: bool) -> std::io::Result<()> {
+    let p = agent_path();
+    if !on {
+        return match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
     }
+    let exe = std::env::current_exe()?.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;");
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{exe}</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
+    );
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(p, plist)
+}
+
+// ---------- Cập nhật từ GitHub Releases ----------
+fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
+    let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        Err(format!("{cmd} lỗi: {}", String::from_utf8_lossy(&o.stderr).trim()))
+    }
+}
+
+fn json_values<'a>(src: &'a str, key: &str) -> Vec<&'a str> {
+    let pat = format!("\"{key}\"");
+    let mut out = vec![];
+    let mut rest = src;
+    while let Some(i) = rest.find(&pat) {
+        rest = &rest[i + pat.len()..];
+        let t = rest.trim_start().trim_start_matches(':').trim_start();
+        if let Some(t) = t.strip_prefix('"') {
+            if let Some(e) = t.find('"') {
+                out.push(&t[..e]);
+            }
+        }
+    }
+    out
+}
+
+fn ver(s: &str) -> Vec<u32> {
+    s.trim_start_matches('v').split('.').map(|x| x.parse().unwrap_or(0)).collect()
+}
+
+fn check_latest() -> Result<(String, String), String> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let body = run("curl", &["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", &url])
+        .map_err(|_| "Không kết nối được máy chủ cập nhật".to_string())?;
+    let tag = json_values(&body, "tag_name").first().map(|s| s.to_string()).ok_or("Không đọc được phiên bản")?;
+    let dmg = json_values(&body, "browser_download_url")
+        .into_iter()
+        .find(|u| u.ends_with(".dmg"))
+        .map(|s| s.to_string())
+        .ok_or("Release không có file .dmg")?;
+    Ok((tag, dmg))
+}
+
+fn esc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+}
+
+fn spawn_check(p: EventLoopProxy<Ev>, manual: bool) {
+    std::thread::spawn(move || match check_latest() {
+        Ok((tag, url)) if ver(&tag) > ver(VERSION) => {
+            *LATEST_URL.lock().unwrap() = Some(url);
+            let _ = p.send_event(Ev::Js(format!("setUpdate('avail','{}')", esc(&tag))));
+        }
+        Ok(_) if manual => {
+            let _ = p.send_event(Ev::Js("setUpdate('latest','')".into()));
+        }
+        Err(e) if manual => {
+            let _ = p.send_event(Ev::Js(format!("setUpdate('error','{}')", esc(&e))));
+        }
+        _ => {}
+    });
+}
+
+fn do_update() -> Result<(), String> {
+    let url = LATEST_URL.lock().unwrap().clone().ok_or("Chưa có bản mới")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = exe.ancestors().nth(3).ok_or("Không xác định được vị trí app")?.to_path_buf();
+    if app.extension().and_then(|e| e.to_str()) != Some("app") {
+        return Err("Chỉ cập nhật được khi chạy từ file .app".into());
+    }
+    let (app_s, new) = (app.to_string_lossy().into_owned(), format!("{}.new", app.to_string_lossy()));
+    let (dmg, mnt) = ("/tmp/GoogleLauncher-update.dmg", "/tmp/glauncher-mnt");
+    let _ = run("hdiutil", &["detach", "-quiet", "-force", mnt]);
+    let _ = std::fs::create_dir_all(mnt);
+    run("curl", &["-fL", "--max-time", "300", "-o", dmg, &url]).map_err(|_| "Tải bản cập nhật thất bại")?;
+    run("hdiutil", &["attach", "-nobrowse", "-quiet", "-readonly", "-mountpoint", mnt, dmg])?;
+    let copied = run("ditto", &[&format!("{mnt}/Google Launcher.app"), &new]);
+    let _ = run("hdiutil", &["detach", "-quiet", "-force", mnt]);
+    let _ = std::fs::remove_file(dmg);
+    copied.map_err(|_| "Không ghi được vào thư mục cài app".to_string())?;
+    // Script chạy riêng: đợi app thoát, thay bản mới, mở lại
+    Command::new("sh")
+        .args([
+            "-c",
+            "sleep 1; rm -rf \"$1\" && mv \"$2\" \"$1\" && xattr -dr com.apple.quarantine \"$1\"; open \"$1\"",
+            "sh",
+            &app_s,
+            &new,
+        ])
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn main() {
     std::panic::set_hook(Box::new(|i| log(&format!("panic: {i}"))));
-    log("start");
+    log(&format!("start v{VERSION}"));
     let mut event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory); // không hiện Dock
     let proxy = event_loop.create_proxy();
@@ -72,13 +199,12 @@ fn main() {
         let _ = p.send_event(Ev::Hotkey(e));
     }));
 
-    let mut shown_at = std::time::Instant::now();
     let mut _tray: Option<tray_icon::TrayIcon> = None;
+    let mut shown_at = Instant::now();
 
     // Phím tắt toàn cục: Option + G
     let hk_manager = GlobalHotKeyManager::new().unwrap();
-    let hotkey = HotKey::new(Some(Modifiers::ALT), Code::KeyG);
-    let _ = hk_manager.register(hotkey);
+    let _ = hk_manager.register(HotKey::new(Some(Modifiers::ALT), Code::KeyG));
 
     let window = WindowBuilder::new()
         .with_inner_size(LogicalSize::new(W, H))
@@ -109,6 +235,7 @@ fn main() {
         let _ = wv.evaluate_script("reset()");
         let _ = wv.focus();
     };
+    let state_js = || format!("setState({},'{}')", autostart_enabled(), VERSION);
 
     let _keep = hk_manager;
     event_loop.run(move |event, _, flow| {
@@ -116,14 +243,11 @@ fn main() {
         match event {
             // macOS: tray icon phải tạo SAU khi event loop bắt đầu chạy
             Event::NewEvents(StartCause::Init) => {
-                match TrayIconBuilder::new()
-                    .with_icon(make_icon())
-                    .with_tooltip("Google Launcher")
-                    .build()
-                {
+                match TrayIconBuilder::new().with_icon(make_icon()).with_tooltip("Google Launcher").build() {
                     Ok(t) => _tray = Some(t),
                     Err(e) => log(&format!("tray error: {e}")),
                 }
+                spawn_check(proxy.clone(), false); // tự kiểm tra bản mới khi mở app
             }
             Event::UserEvent(Ev::Tray(TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -137,7 +261,7 @@ fn main() {
                     let sf = window.scale_factor();
                     let x = rect.position.x / sf + rect.size.width as f64 / sf / 2.0 - W / 2.0;
                     let y = (rect.position.y + rect.size.height as f64) / sf + 6.0;
-                    shown_at = std::time::Instant::now();
+                    shown_at = Instant::now();
                     show(&window, &webview, Some((x.max(8.0), y)));
                 }
             }
@@ -145,29 +269,53 @@ fn main() {
                 if window.is_visible() {
                     window.set_visible(false);
                 } else {
-                    // Không biết vị trí icon → đặt giữa phía trên màn hình
                     let mut at = None;
                     if let Some(m) = window.current_monitor() {
                         let sf = m.scale_factor();
-                        let s = m.size();
-                        at = Some((s.width as f64 / sf / 2.0 - W / 2.0, 60.0));
+                        at = Some((m.size().width as f64 / sf / 2.0 - W / 2.0, 60.0));
                     }
-                    shown_at = std::time::Instant::now();
+                    shown_at = Instant::now();
                     show(&window, &webview, at);
                 }
             }
-            Event::UserEvent(Ev::Ipc(msg)) => {
-                if msg == "quit" {
-                    *flow = ControlFlow::Exit;
-                    return;
-                }
-                if let Some(url) = msg.strip_prefix("open:") {
-                    if url.starts_with("https://") {
-                        let _ = Command::new("open").arg(url).spawn();
-                    }
-                }
-                window.set_visible(false);
+            Event::UserEvent(Ev::Js(js)) => {
+                let _ = webview.evaluate_script(&js);
             }
+            Event::UserEvent(Ev::Quit) => *flow = ControlFlow::Exit,
+            Event::UserEvent(Ev::Ipc(msg)) => match msg.as_str() {
+                "quit" => *flow = ControlFlow::Exit,
+                "hide" => window.set_visible(false),
+                "init" => {
+                    let _ = webview.evaluate_script(&state_js());
+                }
+                "autostart" => {
+                    if let Err(e) = set_autostart(!autostart_enabled()) {
+                        log(&format!("autostart error: {e}"));
+                    }
+                    let _ = webview.evaluate_script(&state_js());
+                }
+                "checkupdate" => spawn_check(proxy.clone(), true),
+                "doupdate" => {
+                    let p = proxy.clone();
+                    std::thread::spawn(move || match do_update() {
+                        Ok(()) => {
+                            let _ = p.send_event(Ev::Quit);
+                        }
+                        Err(e) => {
+                            log(&format!("update error: {e}"));
+                            let _ = p.send_event(Ev::Js(format!("setUpdate('error','{}')", esc(&e))));
+                        }
+                    });
+                }
+                m => {
+                    if let Some(url) = m.strip_prefix("open:") {
+                        if url.starts_with("https://") {
+                            let _ = Command::new("open").arg(url).spawn();
+                        }
+                    }
+                    window.set_visible(false);
+                }
+            },
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
                 if shown_at.elapsed().as_millis() > 500 {
                     window.set_visible(false);

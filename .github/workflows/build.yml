@@ -9,6 +9,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
+        env:
+          APP_VERSION: 0.1.${{ github.run_number }}
       - name: Tạo DMG
         run: |
           mkdir dmg && cp -R "Google Launcher.app" dmg/ && ln -s /Applications dmg/Applications

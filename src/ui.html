@@ -14,11 +14,14 @@ html,body{height:100%;background:transparent;font:13px -apple-system,BlinkMacSys
 .i{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;font-weight:600;overflow:hidden}
 .i img{width:40px;height:40px}
 .n{font-size:12.5px;text-align:center}
-#f{padding:10px 16px;display:flex;justify-content:space-between;color:var(--mut);font-size:12px;border-top:1px solid var(--line)}#f a{cursor:pointer}#f a:hover{color:var(--fg)}
+#f{padding:10px 16px;display:flex;flex-direction:column;gap:8px;color:var(--mut);font-size:12px;border-top:1px solid var(--line)}#f .r{display:flex;justify-content:space-between;align-items:center}#f a{cursor:pointer}#f a:hover{color:var(--fg)}#f a.new{color:#1a73e8;font-weight:600}#f label{cursor:pointer;display:flex;gap:6px;align-items:center}
 </style></head><body><div id="w">
 <div id="s"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
 <input id="q" placeholder="Search and launch" autofocus autocomplete="off" spellcheck="false"></div>
-<div id="g"></div><div id="f"><a onclick="open_('https://accounts.google.com/AccountChooser')">Đăng nhập / đổi tài khoản Google</a><a onclick="window.ipc.postMessage('quit')">Thoát</a></div></div>
+<div id="g"></div><div id="f">
+<div class="r"><label><input type="checkbox" id="as"> Khởi động cùng máy</label><a id="u">Kiểm tra cập nhật</a></div>
+<div class="r"><a id="si">Đăng nhập / đổi tài khoản Google</a><span id="v"></span><a id="qt">Thoát</a></div>
+</div></div>
 <script>
 const APPS=[
 ["Gmail","mail.google.com","https://mail.google.com","#ea4335"],
@@ -59,4 +62,15 @@ else if(e.key=='ArrowDown'){e.preventDefault();sel=Math.min(sel+c,list.length-1)
 else if(e.key=='ArrowUp'){e.preventDefault();sel=Math.max(sel-c,0);render()}};
 window.reset=()=>{q.value='';list=APPS;sel=0;render();q.focus()};
 render();
+const ipc=m=>window.ipc.postMessage(m);
+const $=id=>document.getElementById(id);let upMode='check';
+$('as').onchange=()=>ipc('autostart');
+$('si').onclick=()=>open_('https://accounts.google.com/AccountChooser');
+$('qt').onclick=()=>ipc('quit');
+$('u').onclick=()=>{if(upMode=='avail'){setUpdate('busy','');ipc('doupdate')}else if(upMode!='busy'){setUpdate('busy','Đang kiểm tra…');ipc('checkupdate')}};
+window.setState=(on,v)=>{$('as').checked=on;$('v').textContent='v'+v};
+window.setUpdate=(k,t)=>{const u=$('u');upMode=k;u.className=k=='avail'?'new':'';
+u.textContent=k=='avail'?'⬆ Cập nhật lên '+t:k=='latest'?'Đã là bản mới nhất ✓':k=='error'?'Lỗi: '+t+' (bấm thử lại)':k=='busy'?(t||'Đang cập nhật… app sẽ tự mở lại'):'Kiểm tra cập nhật';
+if(k=='error')upMode='check'};
+ipc('init');
 </script></body></html>
