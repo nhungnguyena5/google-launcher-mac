@@ -1,0 +1,22 @@
+name: build-mac
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - name: Tạo DMG
+        run: |
+          mkdir dmg && cp -R "Google Launcher.app" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Google Launcher" -srcfolder dmg -ov -format UDZO GoogleLauncher.dmg
+      - uses: actions/upload-artifact@v4
+        with: { name: GoogleLauncher, path: GoogleLauncher.dmg }
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with: { files: GoogleLauncher.dmg }

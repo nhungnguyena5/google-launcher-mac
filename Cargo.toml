@@ -1,0 +1,17 @@
+[package]
+name = "gsuite-launcher"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tao = "0.34"
+wry = "0.52"
+tray-icon = { version = "0.21", default-features = false }
+global-hotkey = "0.7"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

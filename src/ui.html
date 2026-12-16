@@ -1,0 +1,62 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#202124;--mut:#5f6368;--hl:#e8f0fe;--line:#e8eaed}
+@media(prefers-color-scheme:dark){:root{--bg:#2b2c2f;--fg:#e8eaed;--mut:#9aa0a6;--hl:#3c4a63;--line:#3c4043}}
+*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none}
+html,body{height:100%;background:transparent;font:13px -apple-system,BlinkMacSystemFont,sans-serif;color:var(--fg);overflow:hidden}
+#w{height:100%;background:var(--bg);border-radius:12px;border:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+#s{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+#s svg{width:20px;height:20px;fill:var(--mut);flex:none}
+#q{flex:1;border:0;outline:0;background:transparent;font-size:16px;color:var(--fg);user-select:text;-webkit-user-select:text}
+#g{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:12px;align-content:start}
+.a{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 4px;border-radius:10px;cursor:pointer}
+.a.on,.a:hover{background:var(--hl)}
+.i{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;font-weight:600;overflow:hidden}
+.i img{width:40px;height:40px}
+.n{font-size:12.5px;text-align:center}
+#f{padding:8px;text-align:center;color:var(--mut);font-size:11px;border-top:1px solid var(--line)}
+</style></head><body><div id="w">
+<div id="s"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
+<input id="q" placeholder="Search and launch" autofocus autocomplete="off" spellcheck="false"></div>
+<div id="g"></div><div id="f">Enter: mở · Esc: ẩn · ↵ không khớp = tìm Google</div></div>
+<script>
+const APPS=[
+["Gmail","mail.google.com","https://mail.google.com","#ea4335"],
+["Calendar","calendar.google.com","https://calendar.google.com","#4285f4"],
+["Drive","drive.google.com","https://drive.google.com","#34a853"],
+["Docs","docs.google.com","https://docs.google.com/document/u/0/","#4285f4"],
+["Sheets","sheets.google.com","https://docs.google.com/spreadsheets/u/0/","#0f9d58"],
+["Slides","slides.google.com","https://docs.google.com/presentation/u/0/","#f4b400"],
+["Meet","meet.google.com","https://meet.google.com","#00897b"],
+["Chat","chat.google.com","https://chat.google.com","#00ac47"],
+["Contacts","contacts.google.com","https://contacts.google.com","#4285f4"],
+["Maps","maps.google.com","https://maps.google.com","#34a853"],
+["Photos","photos.google.com","https://photos.google.com","#ea4335"],
+["YouTube","youtube.com","https://www.youtube.com","#ff0000"],
+["Keep","keep.google.com","https://keep.google.com","#f4b400"],
+["Forms","docs.google.com","https://docs.google.com/forms/u/0/","#673ab7"],
+["Translate","translate.google.com","https://translate.google.com","#4285f4"],
+["Gemini","gemini.google.com","https://gemini.google.com","#8e75ff"],
+["Search","google.com","https://www.google.com","#4285f4"],
+["Play","play.google.com","https://play.google.com","#34a853"],
+["Analytics","analytics.google.com","https://analytics.google.com","#f9ab00"],
+["Cloud","console.cloud.google.com","https://console.cloud.google.com","#4285f4"],
+];
+const g=document.getElementById('g'),q=document.getElementById('q');let sel=0,list=APPS;
+function render(){g.innerHTML='';list.forEach((a,i)=>{const d=document.createElement('div');d.className='a'+(i==sel?' on':'');
+d.innerHTML=`<div class="i" style="background:${a[3]}">${a[0][0]}</div><div class="n">${a[0]}</div>`;
+const im=new Image();im.onload=()=>{const b=d.firstChild;b.style.background='transparent';b.innerHTML='';b.appendChild(im)};
+im.src=`https://www.google.com/s2/favicons?domain=${a[1]}&sz=64`;
+d.onclick=()=>open_(a[2]);g.appendChild(d)})}
+function open_(u){window.ipc.postMessage('open:'+u)}
+q.oninput=()=>{const t=q.value.trim().toLowerCase();list=APPS.filter(a=>a[0].toLowerCase().includes(t));sel=0;render()};
+document.onkeydown=e=>{const c=3;
+if(e.key=='Escape'){window.ipc.postMessage('hide')}
+else if(e.key=='Enter'){const t=q.value.trim();if(list[sel])open_(list[sel][2]);else if(t)open_('https://www.google.com/search?q='+encodeURIComponent(t))}
+else if(e.key=='ArrowRight'){sel=Math.min(sel+1,list.length-1);render()}
+else if(e.key=='ArrowLeft'){sel=Math.max(sel-1,0);render()}
+else if(e.key=='ArrowDown'){e.preventDefault();sel=Math.min(sel+c,list.length-1);render()}
+else if(e.key=='ArrowUp'){e.preventDefault();sel=Math.max(sel-c,0);render()}};
+window.reset=()=>{q.value='';list=APPS;sel=0;render();q.focus()};
+render();
+</script></body></html>
