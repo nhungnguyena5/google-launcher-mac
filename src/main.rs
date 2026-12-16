@@ -11,7 +11,6 @@ use tao::{
     window::WindowBuilder,
 };
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem},
     Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
 };
 use wry::WebViewBuilder;
@@ -21,7 +20,6 @@ const H: f64 = 520.0;
 
 enum Ev {
     Tray(TrayIconEvent),
-    Menu(MenuEvent),
     Hotkey(GlobalHotKeyEvent),
     Ipc(String),
 }
@@ -70,15 +68,11 @@ fn main() {
         let _ = p.send_event(Ev::Tray(e));
     }));
     let p = proxy.clone();
-    MenuEvent::set_event_handler(Some(move |e| {
-        let _ = p.send_event(Ev::Menu(e));
-    }));
-    let p = proxy.clone();
     GlobalHotKeyEvent::set_event_handler(Some(move |e| {
         let _ = p.send_event(Ev::Hotkey(e));
     }));
 
-    let quit = MenuItem::new("Quit", true, None);
+    let mut shown_at = std::time::Instant::now();
     let mut _tray: Option<tray_icon::TrayIcon> = None;
 
     // Phím tắt toàn cục: Option + G
@@ -122,13 +116,9 @@ fn main() {
         match event {
             // macOS: tray icon phải tạo SAU khi event loop bắt đầu chạy
             Event::NewEvents(StartCause::Init) => {
-                let menu = Menu::new();
-                let _ = menu.append(&quit);
                 match TrayIconBuilder::new()
                     .with_icon(make_icon())
                     .with_tooltip("Google Launcher")
-                    .with_menu(Box::new(menu))
-                    .with_menu_on_left_click(false)
                     .build()
                 {
                     Ok(t) => _tray = Some(t),
@@ -147,6 +137,7 @@ fn main() {
                     let sf = window.scale_factor();
                     let x = rect.position.x / sf + rect.size.width as f64 / sf / 2.0 - W / 2.0;
                     let y = (rect.position.y + rect.size.height as f64) / sf + 6.0;
+                    shown_at = std::time::Instant::now();
                     show(&window, &webview, Some((x.max(8.0), y)));
                 }
             }
@@ -161,11 +152,15 @@ fn main() {
                         let s = m.size();
                         at = Some((s.width as f64 / sf / 2.0 - W / 2.0, 60.0));
                     }
+                    shown_at = std::time::Instant::now();
                     show(&window, &webview, at);
                 }
             }
-            Event::UserEvent(Ev::Menu(e)) if e.id == quit.id() => *flow = ControlFlow::Exit,
             Event::UserEvent(Ev::Ipc(msg)) => {
+                if msg == "quit" {
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
                 if let Some(url) = msg.strip_prefix("open:") {
                     if url.starts_with("https://") {
                         let _ = Command::new("open").arg(url).spawn();
@@ -174,7 +169,9 @@ fn main() {
                 window.set_visible(false);
             }
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
-                window.set_visible(false);
+                if shown_at.elapsed().as_millis() > 500 {
+                    window.set_visible(false);
+                }
             }
             _ => {}
         }

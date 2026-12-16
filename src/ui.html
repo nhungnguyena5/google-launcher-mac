@@ -14,11 +14,11 @@ html,body{height:100%;background:transparent;font:13px -apple-system,BlinkMacSys
 .i{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;font-weight:600;overflow:hidden}
 .i img{width:40px;height:40px}
 .n{font-size:12.5px;text-align:center}
-#f{padding:8px;text-align:center;color:var(--mut);font-size:11px;border-top:1px solid var(--line)}
+#f{padding:10px 16px;display:flex;justify-content:space-between;color:var(--mut);font-size:12px;border-top:1px solid var(--line)}#f a{cursor:pointer}#f a:hover{color:var(--fg)}
 </style></head><body><div id="w">
 <div id="s"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
 <input id="q" placeholder="Search and launch" autofocus autocomplete="off" spellcheck="false"></div>
-<div id="g"></div><div id="f">Enter: mở · Esc: ẩn · ↵ không khớp = tìm Google</div></div>
+<div id="g"></div><div id="f"><a onclick="open_('https://accounts.google.com/AccountChooser')">Đăng nhập / đổi tài khoản Google</a><a onclick="window.ipc.postMessage('quit')">Thoát</a></div></div>
 <script>
 const APPS=[
 ["Gmail","mail.google.com","https://mail.google.com","#ea4335"],
