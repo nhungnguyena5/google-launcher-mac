@@ -180,24 +180,39 @@ fn do_update() -> Result<(), String> {
     if app.extension().and_then(|e| e.to_str()) != Some("app") {
         return Err("Chỉ cập nhật được khi chạy từ file .app".into());
     }
-    let (app_s, new) = (app.to_string_lossy().into_owned(), format!("{}.new", app.to_string_lossy()));
+    let app_s = app.to_string_lossy().into_owned();
+    if app_s.contains(['\'', '"', '\\']) {
+        return Err("Đường dẫn app có ký tự đặc biệt".into());
+    }
+    let stage = "/tmp/GoogleLauncher-stage";
+    let new = format!("{stage}/Google Launcher.app");
     let (dmg, mnt) = ("/tmp/GoogleLauncher-update.dmg", "/tmp/glauncher-mnt");
     let _ = run("hdiutil", &["detach", "-quiet", "-force", mnt]);
+    let _ = std::fs::remove_dir_all(stage);
+    std::fs::create_dir_all(stage).map_err(|e| format!("Không tạo được thư mục tạm: {e}"))?;
     let _ = std::fs::create_dir_all(mnt);
     run("curl", &["-fL", "--max-time", "300", "-o", dmg, &url]).map_err(|_| "Tải bản cập nhật thất bại")?;
     run("hdiutil", &["attach", "-nobrowse", "-quiet", "-readonly", "-mountpoint", mnt, dmg])?;
     let copied = run("ditto", &[&format!("{mnt}/Google Launcher.app"), &new]);
     let _ = run("hdiutil", &["detach", "-quiet", "-force", mnt]);
     let _ = std::fs::remove_file(dmg);
-    copied.map_err(|_| "Không ghi được vào thư mục cài app".to_string())?;
-    // Script chạy riêng: đợi app thoát, thay bản mới, mở lại
+    copied.map_err(|e| format!("Chép bản mới thất bại: {}", e.chars().take(120).collect::<String>()))?;
+    // Script chạy riêng: đợi app thoát, thay bản mới (xin quyền admin nếu cần), mở lại
     Command::new("sh")
         .args([
             "-c",
-            "sleep 1; rm -rf \"$1\" && mv \"$2\" \"$1\" && xattr -dr com.apple.quarantine \"$1\"; open \"$1\"",
+            r#"sleep 1
+if ! { rm -rf "$1" && ditto "$2" "$1"; } 2>/dev/null; then
+  cmd="rm -rf '$1' && ditto '$2' '$1'"
+  osascript -e "do shell script \"$cmd\" with administrator privileges"
+fi
+xattr -dr com.apple.quarantine "$1" 2>/dev/null
+rm -rf "$3"
+open "$1""#,
             "sh",
             &app_s,
             &new,
+            stage,
         ])
         .spawn()
         .map_err(|e| e.to_string())?;
