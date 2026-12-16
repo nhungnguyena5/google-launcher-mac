@@ -79,6 +79,7 @@ fn set_autostart(on: bool) -> std::io::Result<()> {
             _ => Ok(()),
         };
     }
+    clear_own_quarantine();
     let exe = std::env::current_exe()?.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;");
     let plist = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{exe}</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
@@ -183,6 +184,21 @@ fn do_update() -> Result<(), String> {
     Ok(())
 }
 
+/// Gỡ cờ quarantine của chính bundle này (người dùng đã tự mở được app một lần),
+/// để các lần khởi động sau (đăng nhập, sau cập nhật) không bị Gatekeeper chặn lại.
+fn clear_own_quarantine() {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(app) = exe.ancestors().nth(3) {
+            if app.extension().and_then(|e| e.to_str()) == Some("app") {
+                let _ = Command::new("xattr")
+                    .args(["-dr", "com.apple.quarantine"])
+                    .arg(app)
+                    .output();
+            }
+        }
+    }
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|i| log(&format!("panic: {i}"))));
     log(&format!("start v{VERSION}"));
@@ -247,6 +263,7 @@ fn main() {
                     Ok(t) => _tray = Some(t),
                     Err(e) => log(&format!("tray error: {e}")),
                 }
+                clear_own_quarantine();
                 spawn_check(proxy.clone(), false); // tự kiểm tra bản mới khi mở app
             }
             Event::UserEvent(Ev::Tray(TrayIconEvent::Click {
