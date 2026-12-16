@@ -63,6 +63,26 @@ fn make_icon() -> Icon {
     Icon::from_rgba(px, n, n).unwrap()
 }
 
+// ---------- Thứ tự app do người dùng kéo thả ----------
+fn order_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join("Library/Application Support/GoogleLauncher/order.txt")
+}
+fn load_order() -> String {
+    std::fs::read_to_string(order_path()).unwrap_or_default().trim().to_string()
+}
+fn save_order(names: &str) {
+    // chỉ chấp nhận chữ, số và dấu |
+    if !names.chars().all(|c| c.is_alphanumeric() || c == '|') {
+        return;
+    }
+    let p = order_path();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, names);
+}
+
 // ---------- Khởi động cùng máy (LaunchAgent) ----------
 fn agent_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -312,7 +332,9 @@ fn main() {
                 "hide" => window.set_visible(false),
                 "init" => {
                     let _ = webview.evaluate_script(&state_js());
+                    let _ = webview.evaluate_script(&format!("setOrder('{}')", esc(&load_order())));
                 }
+                m if m.starts_with("order:") => save_order(&m["order:".len()..]),
                 "autostart" => {
                     if let Err(e) = set_autostart(!autostart_enabled()) {
                         log(&format!("autostart error: {e}"));
