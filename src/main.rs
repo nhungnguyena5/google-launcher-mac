@@ -11,7 +11,10 @@ use tao::{
     window::WindowBuilder,
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use wry::WebViewBuilder;
+use wry::{DragDropEvent, WebViewBuilder};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+mod shortcuts;
 
 const W: f64 = 420.0;
 const H: f64 = 560.0;
@@ -28,6 +31,7 @@ enum Ev {
     Hotkey(GlobalHotKeyEvent),
     Ipc(String),
     Js(String),
+    Files(Vec<PathBuf>),
     Quit,
 }
 
@@ -162,7 +166,11 @@ fn check_latest() -> Result<(String, String), String> {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ")
+}
+
+fn safe_id(s: &str) -> bool {
+    !s.is_empty() && s.len() < 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn spawn_check(p: EventLoopProxy<Ev>, manual: bool) {
@@ -260,6 +268,7 @@ fn main() {
 
     let mut _tray: Option<tray_icon::TrayIcon> = None;
     let mut shown_at = Instant::now();
+    let mut pinned = false;
 
     // Phím tắt toàn cục: Option + G
     let hk_manager = GlobalHotKeyManager::new().unwrap();
@@ -276,8 +285,32 @@ fn main() {
         .unwrap();
 
     let p = proxy.clone();
+    let p2 = proxy.clone();
+    let file_drag = Arc::new(AtomicBool::new(false));
     let webview = WebViewBuilder::new()
         .with_transparent(true)
+        // File (.app) → Rust xử lý. Link kéo từ trình duyệt → để HTML5 của WebView xử lý.
+        .with_drag_drop_handler(move |ev| match ev {
+            DragDropEvent::Enter { paths, .. } => {
+                let any = !paths.is_empty();
+                file_drag.store(any, Ordering::Relaxed);
+                any
+            }
+            DragDropEvent::Over { .. } => file_drag.load(Ordering::Relaxed),
+            DragDropEvent::Drop { paths, .. } => {
+                let any = !paths.is_empty();
+                file_drag.store(false, Ordering::Relaxed);
+                if any {
+                    let _ = p2.send_event(Ev::Files(paths));
+                }
+                any
+            }
+            DragDropEvent::Leave => {
+                file_drag.store(false, Ordering::Relaxed);
+                false
+            }
+            _ => false,
+        })
         .with_html(include_str!("ui.html"))
         .with_ipc_handler(move |req| {
             let _ = p.send_event(Ev::Ipc(req.body().to_string()));
@@ -352,15 +385,72 @@ fn main() {
             Event::UserEvent(Ev::Js(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
+            Event::UserEvent(Ev::Files(paths)) => {
+                for path in paths.into_iter().filter(|p| p.extension().and_then(|e| e.to_str()) == Some("app")) {
+                    let p = proxy.clone();
+                    std::thread::spawn(move || {
+                        let (name, icon) = shortcuts::app_info(&path);
+                        let id = format!("a{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+                        let js = format!(
+                            "addApp(\"{}\",\"{}\",\"{}\",\"{}\")",
+                            id,
+                            esc(&name),
+                            esc(&path.to_string_lossy()),
+                            icon.unwrap_or_default()
+                        );
+                        let _ = p.send_event(Ev::Js(js));
+                    });
+                }
+            }
             Event::UserEvent(Ev::Quit) => *flow = ControlFlow::Exit,
             Event::UserEvent(Ev::Ipc(msg)) => match msg.as_str() {
                 "quit" => *flow = ControlFlow::Exit,
                 "hide" => window.set_visible(false),
                 "init" => {
                     let _ = webview.evaluate_script(&state_js());
-                    let _ = webview.evaluate_script(&format!("setOrder('{}')", esc(&load_order())));
+                    let data = shortcuts::load_data();
+                    if data.is_empty() {
+                        let _ = webview.evaluate_script("loadData(null)");
+                        let _ = webview.evaluate_script(&format!("setOrder('{}')", esc(&load_order())));
+                    } else {
+                        let _ = webview.evaluate_script(&format!("loadData({data})"));
+                    }
                 }
                 m if m.starts_with("order:") => save_order(&m["order:".len()..]),
+                m if m.starts_with("save:") => shortcuts::save_data(&m["save:".len()..]),
+                m if m.starts_with("pin:") => pinned = &m[4..] == "1",
+                "clip" => {
+                    let _ = webview.evaluate_script(&format!("setClip(\"{}\")", esc(&shortcuts::clipboard())));
+                }
+                m if m.starts_with("addurl:") || m.starts_with("fetchicon:") => {
+                    let fetch_name = m.starts_with("addurl:");
+                    let rest = m.split_once(':').map(|x| x.1).unwrap_or("");
+                    if let Some((id, url)) = rest.split_once('|') {
+                        if safe_id(id) && shortcuts::valid_url(url) {
+                            let (id, url, p) = (id.to_string(), url.to_string(), proxy.clone());
+                            std::thread::spawn(move || {
+                                let title = if fetch_name { shortcuts::fetch_title(&url) } else { None };
+                                let icon = shortcuts::fetch_favicon(&url);
+                                let js = format!(
+                                    "updateItem(\"{}\",\"{}\",\"{}\")",
+                                    esc(&id),
+                                    esc(&title.unwrap_or_default()),
+                                    icon.unwrap_or_default()
+                                );
+                                let _ = p.send_event(Ev::Js(js));
+                            });
+                        }
+                    }
+                }
+                m if m.starts_with("openapp:") => {
+                    let path = PathBuf::from(&m["openapp:".len()..]);
+                    if path.extension().and_then(|e| e.to_str()) == Some("app") && path.exists() {
+                        let _ = Command::new("open").arg(&path).spawn();
+                    }
+                    if !pinned {
+                        window.set_visible(false);
+                    }
+                }
                 "autostart" => {
                     if let Err(e) = set_autostart(!autostart_enabled()) {
                         log(&format!("autostart error: {e}"));
@@ -382,15 +472,17 @@ fn main() {
                 }
                 m => {
                     if let Some(url) = m.strip_prefix("open:") {
-                        if url.starts_with("https://") {
+                        if shortcuts::valid_url(url) {
                             let _ = Command::new("open").arg(url).spawn();
                         }
                     }
-                    window.set_visible(false);
+                    if !pinned {
+                        window.set_visible(false);
+                    }
                 }
             },
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {
-                if shown_at.elapsed().as_millis() > 500 {
+                if !pinned && shown_at.elapsed().as_millis() > 500 {
                     window.set_visible(false);
                 }
             }
