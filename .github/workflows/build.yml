@@ -1,8 +1,6 @@
 name: build-mac
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
 permissions:
   contents: write
 jobs:
@@ -18,5 +16,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: GoogleLauncher, path: GoogleLauncher.dmg }
       - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
-        with: { files: GoogleLauncher.dmg }
+        with:
+          files: GoogleLauncher.dmg
+          tag_name: v0.1.${{ github.run_number }}
+          name: Google Launcher v0.1.${{ github.run_number }}
+          body: "Mở DMG, kéo vào Applications. Lần đầu: chuột phải > Open. Phím tắt: Option+G."
+          make_latest: true
