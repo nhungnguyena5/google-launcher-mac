@@ -100,9 +100,17 @@ fn set_autostart(on: bool) -> std::io::Result<()> {
         };
     }
     clear_own_quarantine();
-    let exe = std::env::current_exe()?.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;");
+    let exe = std::env::current_exe()?;
+    // Ưu tiên mở qua LaunchServices (`open -a <app>`): chạy đúng như người dùng bấm mở app,
+    // và macOS ghi nhận mục khởi động dưới chương trình `open` do Apple ký.
+    let app = exe.ancestors().nth(3).filter(|a| a.extension().and_then(|e| e.to_str()) == Some("app"));
+    let xml = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
+    let args = match app {
+        Some(a) => format!("<string>/usr/bin/open</string><string>-a</string><string>{}</string>", xml(&a.to_string_lossy())),
+        None => format!("<string>{}</string>", xml(&exe.to_string_lossy())),
+    };
     let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array><string>{exe}</string></array>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LABEL}</string>\n<key>ProgramArguments</key><array>{args}</array>\n<key>RunAtLoad</key><true/>\n<key>LimitLoadToSessionType</key><string>Aqua</string>\n<key>ProcessType</key><string>Interactive</string>\n</dict></plist>\n"
     );
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
@@ -299,6 +307,9 @@ fn main() {
                     Err(e) => log(&format!("tray error: {e}")),
                 }
                 clear_own_quarantine();
+                if autostart_enabled() {
+                    let _ = set_autostart(true); // làm mới plist theo định dạng mới nhất
+                }
                 spawn_check(proxy.clone(), false); // tự kiểm tra bản mới khi mở app
             }
             Event::UserEvent(Ev::Tray(TrayIconEvent::Click {
